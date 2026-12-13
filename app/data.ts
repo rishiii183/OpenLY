@@ -1,32 +1,13 @@
-export type Issue = {
-  id: string;
-  number: number;
-  title: string;
-  labels: string[];
-  category: "Good first issue" | "Bug" | "Help wanted" | "Documentation" | "Enhancement";
-  comments: number;
-  updated: string;
-  readiness: number;
-  difficulty: "Beginner" | "Intermediate" | "Advanced";
-  url: string;
-  problem: string;
-  task: string;
-  investigate: string[];
-  success: string;
-  factors: { label: string; value: number }[];
-};
+import type { Issue, ReadinessFactor, Repo } from "../lib/types";
 
-export type Repo = {
-  slug: string;
-  name: string;
-  owner: string;
-  description: string;
-  languages: { name: string; pct: number; color: string }[];
-  activity: number[];
-  issues: Issue[];
-};
+export type { Issue, Repo };
 
-const factors = (clarity: number, repro: number, scope: number, activity: number) => [
+const factors = (
+  clarity: number,
+  repro: number,
+  scope: number,
+  activity: number,
+): ReadinessFactor[] => [
   { label: "Problem clarity", value: clarity },
   { label: "Reproducibility", value: repro },
   { label: "Scope control", value: scope },
@@ -39,6 +20,16 @@ export const repos: Repo[] = [
     name: "supabase",
     owner: "supabase",
     description: "The Postgres development platform. Build in a weekend, scale to millions.",
+    source: "preset",
+    stats: {
+      stars: 81400,
+      forks: 8450,
+      contributorsCount: 1120,
+      commitsCount: 44800,
+      openIssuesCount: 1920,
+      openPrsCount: 310,
+      estimatedLoc: 1480000,
+    },
     languages: [
       { name: "TypeScript", pct: 62, color: "#3178c6" },
       { name: "PLpgSQL", pct: 18, color: "#336791" },
@@ -88,6 +79,16 @@ export const repos: Repo[] = [
     name: "freeCodeCamp",
     owner: "freeCodeCamp",
     description: "freeCodeCamp.org's open source codebase and curriculum. Learn to code for free.",
+    source: "preset",
+    stats: {
+      stars: 416000,
+      forks: 39800,
+      contributorsCount: 4920,
+      commitsCount: 37400,
+      openIssuesCount: 245,
+      openPrsCount: 82,
+      estimatedLoc: 980000,
+    },
     languages: [
       { name: "TypeScript", pct: 54, color: "#3178c6" },
       { name: "JavaScript", pct: 28, color: "#f1e05a" },
@@ -154,6 +155,16 @@ export const repos: Repo[] = [
     name: "zulip",
     owner: "zulip",
     description: "Zulip is an open source team chat app designed to keep both live and asynchronous conversations organized.",
+    source: "preset",
+    stats: {
+      stars: 22400,
+      forks: 8420,
+      contributorsCount: 1380,
+      commitsCount: 68500,
+      openIssuesCount: 1480,
+      openPrsCount: 410,
+      estimatedLoc: 720000,
+    },
     languages: [
       { name: "Python", pct: 46, color: "#3572a5" },
       { name: "TypeScript", pct: 38, color: "#3178c6" },
@@ -203,6 +214,16 @@ export const repos: Repo[] = [
     name: "appwrite",
     owner: "appwrite",
     description: "Build like a team of hundreds. Open source backend platform for web, mobile and Flutter developers.",
+    source: "preset",
+    stats: {
+      stars: 48900,
+      forks: 4320,
+      contributorsCount: 840,
+      commitsCount: 19600,
+      openIssuesCount: 365,
+      openPrsCount: 95,
+      estimatedLoc: 510000,
+    },
     languages: [
       { name: "PHP", pct: 58, color: "#4f5d95" },
       { name: "TypeScript", pct: 24, color: "#3178c6" },
