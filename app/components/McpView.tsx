@@ -119,7 +119,7 @@ export function McpView({
                 key={a}
                 type="button"
                 onClick={() => onSelectAgent(a)}
-                className={`h-9 rounded-lg border text-xs font-medium transition ${
+                className={`h-9 rounded-full border text-xs font-medium transition ${
                   agent === a ? "border-mint/60 bg-mint/10 text-bright" : "border-line2 text-fog hover:text-bright"
                 }`}
               >
@@ -241,7 +241,7 @@ export function McpView({
             type="button"
             onClick={runTool}
             disabled={running}
-            className="mt-4 h-10 rounded-lg bg-mint px-5 text-sm font-semibold text-on-mint transition hover:brightness-110 disabled:opacity-60"
+            className="mt-4 h-10 rounded-full bg-mint px-6 text-sm font-semibold text-on-mint transition hover:brightness-110 active:scale-[0.985] disabled:opacity-60"
           >
             {running ? "Calling /api/mcp…" : `Run ${selectedTool}`}
           </button>

@@ -7,9 +7,10 @@ const FILTERS = ["All", "Good first issue", "Bug", "Help wanted", "Documentation
 const DIFFICULTIES = ["All", "Beginner", "Intermediate", "Advanced"] as const;
 const SORTS = [
   { id: "readiness", label: "Highest readiness" },
-  { id: "recent", label: "Most recently updated" },
-  { id: "fewest-comments", label: "Fewest comments" },
-  { id: "most-comments", label: "Most discussed" },
+  { id: "newest", label: "New issues" },
+  { id: "oldest", label: "Old issues" },
+  { id: "most-approached", label: "Most approached" },
+  { id: "least-approached", label: "Least approached" },
 ] as const;
 
 type SortId = (typeof SORTS)[number]["id"];
@@ -57,12 +58,21 @@ export function IssuesView({
     });
 
     return [...list].sort((a, b) => {
-      if (sortBy === "fewest-comments") return a.comments - b.comments;
-      if (sortBy === "most-comments") return b.comments - a.comments;
-      if (sortBy === "recent") {
-        const ta = a.updatedAt ? Date.parse(a.updatedAt) : 0;
-        const tb = b.updatedAt ? Date.parse(b.updatedAt) : 0;
+      if (sortBy === "least-approached") return a.comments - b.comments || b.readiness - a.readiness;
+      if (sortBy === "most-approached") {
+        const sa = a.comments + (a.linkedPrCount ?? 0) * 5;
+        const sb = b.comments + (b.linkedPrCount ?? 0) * 5;
+        return sb - sa || b.readiness - a.readiness;
+      }
+      if (sortBy === "newest") {
+        const ta = a.createdAt ? Date.parse(a.createdAt) : a.updatedAt ? Date.parse(a.updatedAt) : a.number;
+        const tb = b.createdAt ? Date.parse(b.createdAt) : b.updatedAt ? Date.parse(b.updatedAt) : b.number;
         return tb - ta;
+      }
+      if (sortBy === "oldest") {
+        const ta = a.createdAt ? Date.parse(a.createdAt) : a.updatedAt ? Date.parse(a.updatedAt) : a.number;
+        const tb = b.createdAt ? Date.parse(b.createdAt) : b.updatedAt ? Date.parse(b.updatedAt) : b.number;
+        return ta - tb;
       }
       return b.readiness - a.readiness;
     });
@@ -219,15 +229,26 @@ export function IssuesView({
                       </div>
                     ))}
                   </div>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectIssue(issue);
-                    }}
-                    className="shrink-0 rounded-lg bg-mint px-4 py-2 text-[13px] font-semibold text-on-mint transition hover:brightness-110"
-                  >
-                    Fix this
-                  </button>
+                  <div className="flex shrink-0 flex-col items-stretch gap-1.5">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectIssue(issue);
+                      }}
+                      className="rounded-full bg-mint px-4 py-2 text-[13px] font-semibold text-on-mint transition hover:brightness-110 active:scale-[0.985]"
+                    >
+                      Fix this
+                    </button>
+                    <a
+                      href={issue.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="text-center font-mono text-[11px] text-fog transition hover:text-mint"
+                    >
+                      GitHub ↗
+                    </a>
+                  </div>
                 </div>
               </div>
             </article>

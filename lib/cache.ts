@@ -80,6 +80,24 @@ export function getCached<T>(key: string): T | null {
   }
 }
 
+export function getStaleCached<T>(key: string): T | null {
+  const mem = memoryStore.get(key);
+  if (mem) return mem.value as T;
+
+  const db = getDb();
+  if (!db) return null;
+
+  try {
+    const row = db.prepare("SELECT value FROM kv_cache WHERE key = ?").get(key) as
+      | { value: string }
+      | undefined;
+    if (!row) return null;
+    return JSON.parse(row.value) as T;
+  } catch {
+    return null;
+  }
+}
+
 export function setCached<T>(key: string, value: T, ttlSeconds?: number): void {
   const ttl = ttlSeconds ?? getConfig().cacheTtlSeconds;
   const expiresAt = Date.now() + ttl * 1000;

@@ -160,8 +160,14 @@ export function scoreReadiness(
 }
 
 export function cleanMarkdownExcerpt(markdown: string, maxLen = 280): string {
-  const plain = markdown
+  const withoutChecklists = markdown
     .replace(/```[\s\S]*?```/g, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/^\s*[-*]?\s*\[[ xX]\]\s+.*$/gm, " ")
+    .replace(/^\s*#{1,6}\s*(before submitting|checklist|self-check|pre-flight).*$/gim, " ")
+    .replace(/\[[ xX]\]/g, " ");
+
+  const plain = withoutChecklists
     .replace(/!\[.*?\]\(.*?\)/g, " ")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/^#{1,6}\s+/gm, "")

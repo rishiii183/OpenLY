@@ -1,5 +1,6 @@
-import { getCached, setCached } from "./cache";
+import { getCached, getStaleCached, setCached } from "./cache";
 import { getConfig } from "./env";
+import { resolveLocationToGeo } from "./geo";
 import { buildIssueFromRaw, type RawGithubIssue } from "./readiness";
 import type {
   ActivityPoint,
@@ -208,13 +209,24 @@ export function buildWeeklyActivity(
   const startMs = nowMs - 12 * weekMs;
 
   const buckets: ActivityPoint[] = Array.from({ length: 12 }, (_, idx) => {
+    const bucketStart = new Date(startMs + idx * weekMs);
     const bucketEnd = new Date(startMs + (idx + 1) * weekMs);
-    const label = bucketEnd.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-    return { label, opened: 0, closed: 0 };
+    const fmt = (d: Date) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    return {
+      label: fmt(bucketEnd),
+      rangeLabel: `${fmt(bucketStart)} – ${fmt(bucketEnd)}`,
+      opened: 0,
+      closed: 0,
+    };
   });
 
+  const seenIds = new Set<number>();
   for (const item of rawItems) {
     if (item.pull_request) continue;
+    if (typeof item.id === "number") {
+      if (seenIds.has(item.id)) continue;
+      seenIds.add(item.id);
+    }
     const createdMs = Date.parse(item.created_at);
     if (Number.isFinite(createdMs) && createdMs >= startMs && createdMs <= nowMs) {
       const idx = Math.min(11, Math.max(0, Math.floor((createdMs - startMs) / weekMs)));
@@ -234,6 +246,37 @@ export function buildWeeklyActivity(
     activity: buckets.map((b) => b.opened),
     activitySeries: buckets,
   };
+}
+
+async function fetchRecentActivityIssues(
+  owner: string,
+  name: string,
+  sinceIso: string,
+): Promise<RawGithubIssue[]> {
+  try {
+    const { githubToken } = getConfig();
+    const base = `/repos/${owner}/${name}/issues?state=all&since=${encodeURIComponent(sinceIso)}&sort=updated&direction=desc&per_page=100`;
+    const page1 = await ghFetch<RawGithubIssue[]>(`${base}&page=1`);
+    const items: RawGithubIssue[] = [...(page1.data ?? [])];
+
+    if (items.length === 100) {
+      const extraPages = githubToken ? [2, 3, 4] : [2, 3];
+      const extra = await Promise.all(
+        extraPages.map((p) =>
+          ghFetch<RawGithubIssue[]>(`${base}&page=${p}`)
+            .then((r) => r.data ?? [])
+            .catch(() => [] as RawGithubIssue[]),
+        ),
+      );
+      for (const batch of extra) {
+        items.push(...batch);
+      }
+    }
+
+    return items;
+  } catch {
+    return [];
+  }
 }
 
 export async function fetchRepoTree(owner: string, name: string, defaultBranch: string): Promise<string[]> {
@@ -269,7 +312,7 @@ export async function analyzeGithubRepository(input: string, forceRefresh = fals
 
   const sinceIso = new Date(Date.now() - 84 * 24 * 60 * 60 * 1000).toISOString();
 
-  const repoRes = await ghFetch<{
+  let repoRes: GhResponse<{
     name: string;
     owner: { login: string };
     description: string | null;
@@ -278,7 +321,19 @@ export async function analyzeGithubRepository(input: string, forceRefresh = fals
     stargazers_count: number;
     forks_count: number;
     open_issues_count: number;
-  }>(`/repos/${owner}/${name}`);
+  }>;
+
+  try {
+    repoRes = await ghFetch(`/repos/${owner}/${name}`);
+  } catch (err) {
+    if (err instanceof GitHubApiError && err.status === 403 && err.rateLimitRemaining === 0) {
+      const stale = getStaleCached<Repo>(cacheKey);
+      if (stale) {
+        return { ...stale, source: "cache" };
+      }
+    }
+    throw err;
+  }
 
   const repoMeta = repoRes.data;
   const defaultBranch = repoMeta.default_branch || "main";
@@ -304,9 +359,7 @@ export async function analyzeGithubRepository(input: string, forceRefresh = fals
     ghFetch<RawGithubIssue[]>(
       `/repos/${owner}/${name}/issues?state=open&assignee=none&sort=updated&direction=desc&per_page=80`,
     ),
-    ghFetch<RawGithubIssue[]>(
-      `/repos/${owner}/${name}/issues?state=all&since=${encodeURIComponent(sinceIso)}&sort=updated&direction=desc&per_page=100`,
-    ).catch(() => ({ data: [] as RawGithubIssue[] })),
+    fetchRecentActivityIssues(owner, name, sinceIso),
     fetchRepoTree(owner, name, defaultBranch),
   ]);
 
@@ -326,7 +379,7 @@ export async function analyzeGithubRepository(input: string, forceRefresh = fals
   const openPrsCount = openPrsRes.data.total_count ?? 0;
   const openIssuesCount = Math.max(0, (repoMeta.open_issues_count ?? 0) - openPrsCount);
   const { languages, estimatedLoc } = buildLanguageSummary(languagesRes.data ?? {});
-  const { activity, activitySeries } = buildWeeklyActivity(recentActivityRes.data ?? []);
+  const { activity, activitySeries } = buildWeeklyActivity(recentActivityRes ?? []);
 
   const repo: Repo = {
     slug,
@@ -570,7 +623,7 @@ export async function fetchRepoContributors(
   limit = 18,
 ): Promise<RepoContributor[]> {
   const { owner, name, slug } = parseRepoSlug(slugInput);
-  const cacheKey = `contributors:${slug.toLowerCase()}:${limit}`;
+  const cacheKey = `contributors:v3:${slug.toLowerCase()}:${limit}`;
   const cached = getCached<RepoContributor[]>(cacheKey);
   if (cached) return cached;
 
@@ -584,7 +637,7 @@ export async function fetchRepoContributors(
     }>
   >(`/repos/${owner}/${name}/contributors?per_page=${limit}`);
 
-  const contributors: RepoContributor[] = (res.data ?? [])
+  const baseContributors: RepoContributor[] = (res.data ?? [])
     .filter((c) => Boolean(c.login))
     .map((c) => ({
       login: c.login ?? "unknown",
@@ -594,8 +647,44 @@ export async function fetchRepoContributors(
       type: c.type ?? "User",
     }));
 
-  setCached(cacheKey, contributors, 1800);
-  return contributors;
+  const { githubToken } = getConfig();
+  const canEnrich =
+    Boolean(githubToken) || res.rateLimitRemaining === null || res.rateLimitRemaining > 2;
+  const maxEnrich = githubToken ? limit : 6;
+
+  if (canEnrich) {
+    const humanTargets = baseContributors
+      .filter((c) => c.type === "User" && !c.login.includes("[bot]"))
+      .slice(0, maxEnrich);
+
+    await Promise.all(
+      humanTargets.map(async (c) => {
+        const userKey = `user-geo:${c.login.toLowerCase()}`;
+        let location = getCached<string>(userKey);
+        if (location === null) {
+          try {
+            const u = await ghFetch<{ location?: string | null }>(`/users/${encodeURIComponent(c.login)}`);
+            location = u.data.location?.trim() || "";
+            setCached(userKey, location, 86400);
+          } catch {
+            location = "";
+          }
+        }
+        if (location) {
+          c.location = location;
+          const geo = resolveLocationToGeo(location);
+          if (geo) {
+            c.country = geo.country;
+            c.lat = geo.lat;
+            c.lng = geo.lng;
+          }
+        }
+      }),
+    );
+  }
+
+  setCached(cacheKey, baseContributors, 1800);
+  return baseContributors;
 }
 
 export async function matchGithubContributor(

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { IssueComment } from "../lib/types";
 import { ContributorsView } from "./components/ContributorsView";
 import { IssuesView } from "./components/IssuesView";
@@ -10,12 +10,21 @@ import { repos as initialRepos, type Issue, type Repo } from "./data";
 type Theme = "light" | "dark";
 type AgentName = (typeof AGENTS)[number];
 type PageTab = "dashboard" | "issues" | "contributors" | "mcp";
+type IssueSort = "readiness" | "newest" | "oldest" | "most-approached" | "least-approached";
 
 const NAV_TABS: Array<{ id: PageTab; label: string }> = [
   { id: "dashboard", label: "Dashboard" },
   { id: "issues", label: "Issues" },
   { id: "contributors", label: "Contributors" },
   { id: "mcp", label: "MCP" },
+];
+
+const ISSUE_SORTS: Array<{ id: IssueSort; label: string }> = [
+  { id: "readiness", label: "Sort: Readiness" },
+  { id: "newest", label: "Sort: New issues" },
+  { id: "oldest", label: "Sort: Old issues" },
+  { id: "most-approached", label: "Sort: Most approached" },
+  { id: "least-approached", label: "Sort: Least approached" },
 ];
 
 const FILTERS = ["All", "Good first issue", "Bug", "Help wanted", "Documentation", "Enhancement"] as const;
@@ -113,33 +122,133 @@ function Ring({ score, size = 46 }: { score: number; size?: number }) {
   );
 }
 
+function buildSmoothLine(pts: ReadonlyArray<readonly [number, number]>): string {
+  if (pts.length === 0) return "";
+  if (pts.length === 1) return `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+  let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [x0, y0] = pts[i];
+    const [x1, y1] = pts[i + 1];
+    const cx = ((x0 + x1) / 2).toFixed(1);
+    d += ` C${cx},${y0.toFixed(1)} ${cx},${y1.toFixed(1)} ${x1.toFixed(1)},${y1.toFixed(1)}`;
+  }
+  return d;
+}
+
 function AreaChart({ data, series }: { data: number[]; series?: Repo["activitySeries"] }) {
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const w = 560;
-  const h = 150;
+  const h = 156;
+  const padY = 10;
   const opened = series ? series.map((s) => s.opened) : data;
   const closed = series ? series.map((s) => s.closed) : data.map((v) => Math.round(v * 0.55));
+  const len = Math.max(opened.length, 2);
   const max = Math.max(...opened, ...closed, 1) * 1.15;
 
-  const makePath = (vals: number[]) => {
-    const pts = vals.map((v, i) => [(i / Math.max(1, vals.length - 1)) * w, h - (v / max) * h] as const);
-    const line = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(" ");
-    const area = `${line} L${w},${h} L0,${h} Z`;
-    return { line, area };
-  };
+  const toPoints = (vals: number[]) =>
+    vals.map((v, i) => [
+      (i / Math.max(1, len - 1)) * w,
+      h - padY - (v / max) * (h - padY * 2),
+    ] as const);
 
-  const openPaths = makePath(opened);
-  const closePaths = makePath(closed);
+  const openPts = toPoints(opened);
+  const closePts = toPoints(closed);
+  const openLine = buildSmoothLine(openPts);
+  const closeLine = buildSmoothLine(closePts);
+  const openArea = `${openLine} L${w},${h} L0,${h} Z`;
+  const closeArea = `${closeLine} L${w},${h} L0,${h} Z`;
+
+  function handleMouseMove(e: React.MouseEvent<SVGSVGElement>) {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    const idx = Math.round(ratio * (len - 1));
+    setHoverIdx(idx);
+  }
+
+  const activePoint = hoverIdx !== null ? series?.[hoverIdx] : null;
+  const activeX = hoverIdx !== null ? (openPts[hoverIdx]?.[0] ?? 0) : 0;
+  const activeOpenY = hoverIdx !== null ? (openPts[hoverIdx]?.[1] ?? h) : h;
+  const activeCloseY = hoverIdx !== null ? (closePts[hoverIdx]?.[1] ?? h) : h;
+  const leftPct = hoverIdx !== null ? (hoverIdx / Math.max(1, len - 1)) * 100 : 0;
 
   return (
-    <svg viewBox={`0 0 ${w} ${h}`} className="h-[150px] w-full" preserveAspectRatio="none" aria-hidden>
-      {[0.25, 0.5, 0.75].map((f) => (
-        <line key={f} x1="0" x2={w} y1={h * f} y2={h * f} stroke="var(--color-chart-grid)" strokeWidth="1" />
-      ))}
-      <path d={openPaths.area} fill="var(--color-chart-open-fill)" />
-      <path d={openPaths.line} fill="none" stroke="var(--color-chart-open)" strokeWidth="2" />
-      <path d={closePaths.area} fill="var(--color-chart-close-fill)" />
-      <path d={closePaths.line} fill="none" stroke="var(--color-chart-close)" strokeWidth="1.6" opacity="0.85" />
-    </svg>
+    <div className="relative">
+      <svg
+        viewBox={`0 0 ${w} ${h}`}
+        className="h-[156px] w-full cursor-crosshair overflow-visible"
+        preserveAspectRatio="none"
+        onMouseMove={handleMouseMove}
+        onMouseLeave={() => setHoverIdx(null)}
+        role="img"
+        aria-label="12-week repository issue activity chart"
+      >
+        <defs>
+          <linearGradient id="openlyOpenGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--color-chart-open)" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="var(--color-chart-open)" stopOpacity="0.01" />
+          </linearGradient>
+          <linearGradient id="openlyCloseGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--color-chart-close)" stopOpacity="0.18" />
+            <stop offset="100%" stopColor="var(--color-chart-close)" stopOpacity="0.01" />
+          </linearGradient>
+        </defs>
+
+        {[0.25, 0.5, 0.75].map((f) => (
+          <line key={f} x1="0" x2={w} y1={h * f} y2={h * f} stroke="var(--color-chart-grid)" strokeWidth="1" />
+        ))}
+        <path d={openArea} fill="url(#openlyOpenGrad)" />
+        <path d={openLine} fill="none" stroke="var(--color-chart-open)" strokeWidth="2.2" />
+        <path d={closeArea} fill="url(#openlyCloseGrad)" />
+        <path d={closeLine} fill="none" stroke="var(--color-chart-close)" strokeWidth="1.75" opacity="0.9" />
+
+        {hoverIdx !== null && (
+          <g>
+            <line
+              x1={activeX}
+              x2={activeX}
+              y1={0}
+              y2={h}
+              stroke="var(--color-line2)"
+              strokeWidth="1"
+              strokeDasharray="3 3"
+            />
+            <circle cx={activeX} cy={activeOpenY} r="4.5" fill="var(--color-chart-open)" stroke="var(--color-panel)" strokeWidth="2" />
+            <circle cx={activeX} cy={activeCloseY} r="4" fill="var(--color-chart-close)" stroke="var(--color-panel)" strokeWidth="2" />
+          </g>
+        )}
+      </svg>
+
+      {hoverIdx !== null && (
+        <div
+          className="pointer-events-none absolute top-2 z-10 min-w-[148px] rounded-xl border border-line2 bg-panel/95 px-3 py-2 text-xs shadow-lg backdrop-blur-md"
+          style={{
+            left: hoverIdx >= len - 4 ? "auto" : `calc(${leftPct}% + 10px)`,
+            right: hoverIdx >= len - 4 ? `calc(${100 - leftPct}% + 10px)` : "auto",
+          }}
+        >
+          <p className="font-mono text-[11px] font-semibold text-bright">
+            {activePoint?.rangeLabel ?? activePoint?.label ?? `Week ${hoverIdx + 1}`}
+          </p>
+          <div className="mt-1.5 space-y-1 tabular-nums">
+            <p className="flex items-center justify-between gap-4 text-mist">
+              <span className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-mint" />
+                Opened
+              </span>
+              <span className="font-semibold text-bright">{opened[hoverIdx] ?? 0}</span>
+            </p>
+            <p className="flex items-center justify-between gap-4 text-mist">
+              <span className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-rose2" />
+                Closed
+              </span>
+              <span className="font-semibold text-bright">{closed[hoverIdx] ?? 0}</span>
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -155,22 +264,86 @@ function Panel({
   className?: string;
 }) {
   return (
-    <section className={`panel-card rounded-xl border border-line bg-panel ${className}`}>
+    <section className={`panel-card rounded-2xl border border-line bg-panel ${className}`}>
       {title && (
-        <header className="flex items-center justify-between gap-3 px-4 pt-3.5">
-          <h2 className="text-[11px] font-semibold tracking-[0.14em] text-fog uppercase">{title}</h2>
+        <header className="flex items-center justify-between gap-3 px-5 pt-4">
+          <h2 className="text-[11px] font-semibold tracking-[0.08em] text-fog uppercase">{title}</h2>
           {right}
         </header>
       )}
-      <div className="p-4">{children}</div>
+      <div className="p-5">{children}</div>
     </section>
   );
 }
 
+function PillNav({
+  activePage,
+  onSelect,
+  ariaLabel,
+  compact = false,
+}: {
+  activePage: PageTab;
+  onSelect: (tab: PageTab) => void;
+  ariaLabel: string;
+  compact?: boolean;
+}) {
+  const containerRef = useRef<HTMLElement | null>(null);
+  const buttonRefs = useRef<Partial<Record<PageTab, HTMLButtonElement | null>>>({});
+  const [indicator, setIndicator] = useState<{ left: number; width: number } | null>(null);
+
+  useEffect(() => {
+    const update = () => {
+      const btn = buttonRefs.current[activePage];
+      if (!btn) return;
+      setIndicator({ left: btn.offsetLeft, width: btn.offsetWidth });
+    };
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, [activePage]);
+
+  return (
+    <nav
+      ref={containerRef}
+      aria-label={ariaLabel}
+      className="relative flex items-center gap-1 rounded-full border border-line2 bg-panel/90 p-1 shadow-md backdrop-blur-md"
+    >
+      {indicator && (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute top-1 bottom-1 rounded-full bg-bright shadow-xs transition-[left,width] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)]"
+          style={{ left: indicator.left, width: indicator.width }}
+        />
+      )}
+      {NAV_TABS.map((tab) => {
+        const active = activePage === tab.id;
+        return (
+          <button
+            key={tab.id}
+            ref={(el) => {
+              buttonRefs.current[tab.id] = el;
+            }}
+            type="button"
+            onClick={() => onSelect(tab.id)}
+            aria-current={active ? "page" : undefined}
+            className={`relative z-10 rounded-full font-medium transition-colors duration-200 ${
+              compact ? "px-3 py-1 text-xs" : "px-4 py-1.5 text-sm"
+            } ${active ? "text-ink" : "text-fog hover:text-bright"}`}
+          >
+            {tab.label}
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
+
 export default function Home() {
-  const [repoList, setRepoList] = useState<Repo[]>(initialRepos);
-  const [repoSlug, setRepoSlug] = useState(initialRepos[0].slug);
+  const [repoList, setRepoList] = useState<Repo[]>([]);
+  const [repoSlug, setRepoSlug] = useState<string>("");
+  const [hasAnalyzed, setHasAnalyzed] = useState(false);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]>("All");
+  const [issueSort, setIssueSort] = useState<IssueSort>("readiness");
   const [query, setQuery] = useState("");
   const [input, setInput] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
@@ -184,6 +357,7 @@ export default function Home() {
   const [mcpCopied, setMcpCopied] = useState(false);
   const [theme, setTheme] = useState<Theme>("light");
   const [activePage, setActivePage] = useState<PageTab>("dashboard");
+  const [navDirection, setNavDirection] = useState<"right" | "left">("right");
   const [health, setHealth] = useState<{
     authenticated: boolean;
     remaining: number | null;
@@ -202,6 +376,12 @@ export default function Home() {
       setActivePage(pageParam);
     }
 
+    const repoParam = params.get("repo");
+    if (repoParam) {
+      setInput(repoParam);
+      void analyze(repoParam);
+    }
+
     fetch("/api/health")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
@@ -214,6 +394,7 @@ export default function Home() {
         }
       })
       .catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -236,6 +417,9 @@ export default function Home() {
   }
 
   function switchPage(next: PageTab) {
+    const curIdx = NAV_TABS.findIndex((t) => t.id === activePage);
+    const nextIdx = NAV_TABS.findIndex((t) => t.id === next);
+    setNavDirection(nextIdx >= curIdx ? "right" : "left");
     setActivePage(next);
     try {
       const url = new URL(window.location.href);
@@ -247,14 +431,35 @@ export default function Home() {
     }
   }
 
-  const repo: Repo = repoList.find((r) => r.slug === repoSlug) ?? repoList[0];
+  const repo: Repo = repoList.find((r) => r.slug === repoSlug) ?? repoList[0] ?? initialRepos[0];
 
   const visible = useMemo(() => {
-    return repo.issues
+    const filtered = repo.issues
       .filter((i) => filter === "All" || i.category === filter || i.labels.some((l) => l.toLowerCase() === filter.toLowerCase()))
-      .filter((i) => i.title.toLowerCase().includes(query.toLowerCase()))
-      .sort((a, b) => b.readiness - a.readiness);
-  }, [repo, filter, query]);
+      .filter((i) => i.title.toLowerCase().includes(query.toLowerCase()));
+
+    return [...filtered].sort((a, b) => {
+      if (issueSort === "newest") {
+        const ta = a.createdAt ? Date.parse(a.createdAt) : a.updatedAt ? Date.parse(a.updatedAt) : a.number;
+        const tb = b.createdAt ? Date.parse(b.createdAt) : b.updatedAt ? Date.parse(b.updatedAt) : b.number;
+        return tb - ta;
+      }
+      if (issueSort === "oldest") {
+        const ta = a.createdAt ? Date.parse(a.createdAt) : a.updatedAt ? Date.parse(a.updatedAt) : a.number;
+        const tb = b.createdAt ? Date.parse(b.createdAt) : b.updatedAt ? Date.parse(b.updatedAt) : b.number;
+        return ta - tb;
+      }
+      if (issueSort === "most-approached") {
+        const scoreA = a.comments + (a.linkedPrCount ?? 0) * 5;
+        const scoreB = b.comments + (b.linkedPrCount ?? 0) * 5;
+        return scoreB - scoreA || b.readiness - a.readiness;
+      }
+      if (issueSort === "least-approached") {
+        return a.comments - b.comments || b.readiness - a.readiness;
+      }
+      return b.readiness - a.readiness;
+    });
+  }, [repo, filter, query, issueSort]);
 
   const stats = useMemo(() => {
     const all = repo.issues;
@@ -307,6 +512,7 @@ export default function Home() {
         return [loaded, ...prev];
       });
       setRepoSlug(loaded.slug);
+      setHasAnalyzed(true);
       setFilter("All");
       setQuery("");
       setSelected(null);
@@ -314,6 +520,13 @@ export default function Home() {
         kind: "info",
         text: `Loaded ${loaded.slug} (${loaded.source === "cache" ? "cached" : "live GitHub data"}, ${loaded.issues.length} open unassigned issues analyzed).`,
       });
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("repo", loaded.slug);
+        window.history.replaceState({}, "", url.toString());
+      } catch {
+        // ignore history errors
+      }
     } catch {
       setNotice({ kind: "error", text: "Network error while contacting /api/repos/analyze." });
     } finally {
@@ -321,12 +534,43 @@ export default function Home() {
     }
   }
 
+  function resetToLanding() {
+    setHasAnalyzed(false);
+    setSelected(null);
+    setNotice(null);
+    setActivePage("dashboard");
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("repo");
+      url.searchParams.delete("page");
+      window.history.replaceState({}, "", url.toString());
+    } catch {
+      // ignore history errors
+    }
+  }
+
   function switchRepo(slug: string) {
-    setRepoSlug(slug);
     setFilter("All");
     setQuery("");
     setNotice(null);
     setSelected(null);
+
+    const existing = repoList.find((r) => r.slug.toLowerCase() === slug.toLowerCase());
+    if (existing) {
+      setRepoSlug(existing.slug);
+      setHasAnalyzed(true);
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("repo", existing.slug);
+        window.history.replaceState({}, "", url.toString());
+      } catch {
+        // ignore history errors
+      }
+      return;
+    }
+
+    setInput(slug);
+    void analyze(slug);
   }
 
   async function openIssue(issue: Issue) {
@@ -428,146 +672,192 @@ export default function Home() {
 
   return (
     <div className="min-h-screen">
-      {/* Top bar */}
-      <header className="sticky top-0 z-30 border-b border-line bg-ink/90 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 md:grid md:grid-cols-[1fr_auto_1fr] lg:px-6">
-          <a
-            href="#"
-            onClick={(e) => {
-              e.preventDefault();
-              switchPage("dashboard");
-            }}
-            className="flex items-center gap-2.5 md:justify-self-start"
-          >
-            <span className="grid h-8 w-8 place-items-center rounded-lg bg-mint font-mono text-sm font-bold text-on-mint">
-              {"</>"}
-            </span>
-            <span className="text-[17px] font-bold tracking-tight">
-              Open<span className="text-mint">LY</span>
-            </span>
-          </a>
+      {/* Top bar — non-sticky, borderless; only the centered pill nav sticks on scroll */}
+      {hasAnalyzed ? (
+        <>
+          <header className="relative z-20">
+            <div className="mx-auto flex h-16 max-w-[1440px] items-center justify-between gap-4 px-4 lg:px-6">
+              <a
+                href="#"
+                onClick={(e) => {
+                  e.preventDefault();
+                  switchPage("dashboard");
+                }}
+                className="flex items-center gap-2.5"
+              >
+                <span className="grid h-8 w-8 place-items-center rounded-lg bg-mint font-mono text-sm font-bold text-on-mint">
+                  {"</>"}
+                </span>
+                <span className="text-[17px] font-bold tracking-tight">
+                  Open<span className="text-mint">LY</span>
+                </span>
+              </a>
 
-          <nav
-            aria-label="Primary navigation"
-            className="hidden items-center gap-1 rounded-full border border-line2 bg-panel p-1 shadow-xs md:flex md:justify-self-center"
-          >
-            {NAV_TABS.map((tab) => {
-              const active = activePage === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => switchPage(tab.id)}
-                  aria-current={active ? "page" : undefined}
-                  className={`rounded-full px-4 py-1.5 text-sm font-medium transition ${
-                    active ? "bg-bright text-ink shadow-xs" : "text-fog hover:text-bright"
-                  }`}
+              <div className="flex items-center">
+                <div
+                  role="group"
+                  aria-label="Color theme"
+                  className="flex items-center rounded-full border border-line2 bg-panel p-0.5 text-xs shadow-xs"
                 >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="flex items-center gap-3 md:justify-self-end">
-            <div
-              role="group"
-              aria-label="Color theme"
-              className="flex items-center rounded-full border border-line2 bg-panel p-0.5 text-xs"
-            >
-              <button
-                type="button"
-                onClick={() => switchTheme("light")}
-                aria-pressed={theme === "light"}
-                className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition ${
-                  theme === "light" ? "bg-panel2 text-bright ring-1 ring-line2" : "text-fog hover:text-bright"
-                }`}
-              >
-                <SunIcon />
-                <span className="hidden sm:inline">Light</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => switchTheme("dark")}
-                aria-pressed={theme === "dark"}
-                className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition ${
-                  theme === "dark" ? "bg-panel2 text-bright ring-1 ring-line2" : "text-fog hover:text-bright"
-                }`}
-              >
-                <MoonIcon />
-                <span className="hidden sm:inline">Dark</span>
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => switchTheme("light")}
+                    aria-pressed={theme === "light"}
+                    className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition ${
+                      theme === "light" ? "bg-panel2 text-bright ring-1 ring-line2" : "text-fog hover:text-bright"
+                    }`}
+                  >
+                    <SunIcon />
+                    <span className="hidden sm:inline">Light</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchTheme("dark")}
+                    aria-pressed={theme === "dark"}
+                    className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition ${
+                      theme === "dark" ? "bg-panel2 text-bright ring-1 ring-line2" : "text-fog hover:text-bright"
+                    }`}
+                  >
+                    <MoonIcon />
+                    <span className="hidden sm:inline">Dark</span>
+                  </button>
+                </div>
+              </div>
             </div>
-            <span className="hidden items-center gap-2 text-xs text-fog xl:flex">
-              <span className="h-2 w-2 rounded-full bg-mint" />
-              {health
-                ? health.authenticated
-                  ? `GitHub API · ${health.remaining ?? "5k"} left`
-                  : `Public GitHub${health.remaining !== null ? ` · ${health.remaining} left` : ""}`
-                : "GitHub API ready"}
-            </span>
-            <span className="grid h-8 w-8 place-items-center rounded-full bg-panel2 text-xs font-bold text-bright ring-1 ring-line2">R</span>
+          </header>
+
+          {/* Sticky floating circular pill nav */}
+          <div className="pointer-events-none sticky top-3 z-30 flex justify-center px-4 pb-2 md:-mt-[54px] md:mb-2.5 md:pb-0">
+            <div className="pointer-events-auto">
+              <PillNav activePage={activePage} onSelect={switchPage} ariaLabel="Primary navigation" />
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="fixed top-5 right-5 z-30">
+          <div
+            role="group"
+            aria-label="Color theme"
+            className="flex items-center rounded-full border border-line2 bg-panel p-0.5 text-xs shadow-xs"
+          >
+            <button
+              type="button"
+              onClick={() => switchTheme("light")}
+              aria-pressed={theme === "light"}
+              className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition ${
+                theme === "light" ? "bg-panel2 text-bright ring-1 ring-line2" : "text-fog hover:text-bright"
+              }`}
+            >
+              <SunIcon />
+              <span className="hidden sm:inline">Light</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => switchTheme("dark")}
+              aria-pressed={theme === "dark"}
+              className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 font-medium transition ${
+                theme === "dark" ? "bg-panel2 text-bright ring-1 ring-line2" : "text-fog hover:text-bright"
+              }`}
+            >
+              <MoonIcon />
+              <span className="hidden sm:inline">Dark</span>
+            </button>
           </div>
         </div>
+      )}
 
-        {/* Mobile centered circular nav bar */}
-        <div className="flex justify-center border-t border-line/60 px-4 py-2 md:hidden">
-          <nav
-            aria-label="Mobile navigation"
-            className="flex items-center gap-1 rounded-full border border-line2 bg-panel p-1 shadow-xs"
-          >
-            {NAV_TABS.map((tab) => {
-              const active = activePage === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => switchPage(tab.id)}
-                  aria-current={active ? "page" : undefined}
-                  className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                    active ? "bg-bright text-ink shadow-xs" : "text-fog hover:text-bright"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-[1440px] px-4 pb-10 lg:px-6">
-        {/* Analyze strip */}
-        <div className="rise flex flex-col gap-4 py-6 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight sm:text-[28px]">
-              Turn any repository into your next contribution.
+      {!hasAnalyzed ? (
+        <main className="mx-auto flex min-h-screen max-w-2xl flex-col items-center justify-center px-5 py-16">
+          <div className="rise w-full text-center">
+            <div className="mb-6 inline-flex items-center gap-2.5">
+              <span className="grid h-8 w-8 place-items-center rounded-lg bg-mint font-mono text-sm font-bold text-on-mint">
+                {"</>"}
+              </span>
+              <span className="text-lg font-semibold tracking-tight text-bright">
+                Open<span className="text-mint">LY</span>
+              </span>
+            </div>
+            <h1 className="text-balance text-4xl font-semibold tracking-[-0.035em] leading-[1.08] text-bright sm:text-[50px]">
+              Turn any GitHub repo into{" "}
+              <span className="text-mint">your next contribution.</span>
             </h1>
-            <p className="mt-1 text-sm text-fog">
-              Paste a GitHub repo. OpenLY reads its issues, scores what is actually ready to fix, and hands the work to your coding agent.
+            <p className="mx-auto mt-4 text-[15px] text-fog sm:text-[17px]">
+              Paste your repository link.
             </p>
           </div>
-          <div className="w-full max-w-xl">
-            <div className="flex gap-2">
-              <div className="flex flex-1 items-center gap-2 rounded-lg border border-line2 bg-panel px-3 focus-within:border-mint/60">
-                <span className="font-mono text-xs text-fog">github.com/</span>
+
+          <section className="rise stagger-1 panel-card mt-8 w-full rounded-2xl border border-line2 bg-panel p-2 sm:p-2.5">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void analyze();
+              }}
+              className="flex flex-col gap-2 sm:flex-row sm:items-center"
+            >
+              <div className="flex flex-1 items-center gap-2 rounded-xl bg-transparent px-3.5">
+                <span className="shrink-0 font-mono text-xs text-fog">github.com/</span>
                 <input
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && analyze()}
-                  placeholder="owner/repository or full URL"
-                  className="h-11 w-full bg-transparent text-sm outline-none placeholder:text-fog/60"
+                  placeholder="owner/repository or https://github.com/owner/repo"
+                  aria-label="GitHub repository URL"
+                  autoFocus
+                  className="h-12 w-full bg-transparent text-sm text-bright outline-none placeholder:text-fog/60"
                 />
               </div>
               <button
-                onClick={() => analyze()}
-                disabled={analyzing}
-                className="h-11 shrink-0 rounded-lg bg-mint px-5 text-sm font-semibold text-on-mint transition duration-200 hover:brightness-110 active:scale-[0.985] disabled:opacity-60"
+                type="submit"
+                disabled={analyzing || !input.trim()}
+                className="h-12 shrink-0 rounded-full bg-mint px-7 text-sm font-semibold text-on-mint transition duration-200 hover:brightness-110 active:scale-[0.985] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {analyzing ? "Analyzing…" : "Analyze"}
               </button>
+            </form>
+
+            {analyzing && (
+              <div className="fade-in mt-3 flex items-center gap-2.5 px-2 pb-1 text-xs text-fog">
+                <span className="h-2 w-2 animate-pulse rounded-full bg-mint" />
+                Fetching live repository metrics, open issues, and readiness scores from GitHub…
+              </div>
+            )}
+
+            {notice && !analyzing && (
+              <p
+                className={`fade-in mt-2.5 px-2 pb-1 text-xs ${
+                  notice.kind === "error" ? "text-rose2" : "text-mint"
+                }`}
+              >
+                {notice.text}
+              </p>
+            )}
+          </section>
+        </main>
+      ) : (
+      <main className="fade-in mx-auto max-w-[1440px] overflow-x-hidden px-4 pb-10 lg:px-6">
+        {/* Workspace context strip */}
+        <div className="rise flex flex-col gap-3 py-5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={resetToLanding}
+              className="inline-flex items-center gap-1.5 rounded-full border border-line2 bg-panel px-3.5 py-1.5 font-mono text-xs text-fog transition hover:border-fog/50 hover:text-bright"
+            >
+              ← Paste another link
+            </button>
+            <div>
+              <h1 className="text-lg font-semibold tracking-tight text-bright sm:text-xl">
+                {repo.slug}
+              </h1>
+              {notice && (
+                <p className={`fade-in text-xs ${notice.kind === "error" ? "text-rose2" : "text-mint"}`}>
+                  {notice.text}
+                </p>
+              )}
             </div>
-            <div className="mt-2.5 flex flex-wrap gap-1.5">
+          </div>
+
+          {repoList.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5">
               {repoList.map((r) => (
                 <button
                   key={r.slug}
@@ -582,17 +872,14 @@ export default function Home() {
                 </button>
               ))}
             </div>
-            {notice && (
-              <p className={`fade-in mt-2 text-xs ${notice.kind === "error" ? "text-rose2" : "text-mint"}`}>
-                {notice.text}
-              </p>
-            )}
-          </div>
+          )}
         </div>
 
         <div
           key={activePage}
-          className={`fade-in transition-opacity duration-200 ${analyzing ? "opacity-65" : "opacity-100"}`}
+          className={`${
+            navDirection === "right" ? "slide-in-right" : "slide-in-left"
+          } transition-opacity duration-200 ${analyzing ? "opacity-65" : "opacity-100"}`}
         >
         {activePage === "issues" && (
           <IssuesView
@@ -627,11 +914,11 @@ export default function Home() {
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="truncate font-mono text-sm font-semibold">
-                      {repo.owner}<span className="text-fog"> / </span>{repo.name}
+                    <p className="truncate text-[15px] font-semibold tracking-[-0.015em] text-bright">
+                      {repo.owner}<span className="font-normal text-fog"> / </span>{repo.name}
                     </p>
                   </div>
-                  <p className="mt-1 text-[13px] leading-relaxed text-fog">{repo.description}</p>
+                  <p className="mt-1.5 text-[13px] leading-[1.6] text-fog">{repo.description}</p>
                 </div>
               </div>
 
@@ -643,12 +930,12 @@ export default function Home() {
                   ["Commits", formatCompact(repo.stats.commitsCount)],
                   ["Open issues", formatCompact(repo.stats.openIssuesCount)],
                   ["Open PRs", formatCompact(repo.stats.openPrsCount)],
-                  ["~LOC (est.)", formatCompact(repo.stats.estimatedLoc)],
-                  ["Mode", repo.source === "live" ? "Live API" : repo.source === "cache" ? "Cached" : "Preset"],
+                  ["Est. LOC", formatCompact(repo.stats.estimatedLoc)],
+                  ["Source", repo.source === "live" ? "Live API" : repo.source === "cache" ? "Cached" : "Preset"],
                 ].map(([label, val]) => (
-                  <div key={label} className="rounded-lg border border-line bg-panel2/60 px-2.5 py-2">
-                    <p className="text-[10px] font-semibold tracking-[0.1em] text-fog uppercase">{label}</p>
-                    <p className="mt-0.5 font-mono text-sm font-semibold text-bright">{val}</p>
+                  <div key={label} className="rounded-xl border border-line bg-panel2/50 px-3 py-2.5">
+                    <p className="text-[11px] font-medium text-fog">{label}</p>
+                    <p className="mt-0.5 text-[15px] font-semibold tracking-tight tabular-nums text-bright">{val}</p>
                   </div>
                 ))}
               </div>
@@ -674,14 +961,14 @@ export default function Home() {
                   href={`https://github.com/${repo.slug}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex h-9 flex-1 items-center justify-center rounded-lg border border-line2 text-sm font-medium transition hover:border-fog/50 hover:bg-panel2"
+                  className="flex h-9 flex-1 items-center justify-center rounded-full border border-line2 text-sm font-medium transition hover:border-fog/50 hover:bg-panel2"
                 >
                   Open on GitHub
                 </a>
                 <button
                   onClick={() => analyze(repo.slug, true)}
                   disabled={analyzing}
-                  className="h-9 rounded-lg border border-line2 px-3 text-xs font-medium text-fog transition hover:border-fog/50 hover:text-bright disabled:opacity-60"
+                  className="h-9 rounded-full border border-line2 px-3.5 text-xs font-medium text-fog transition hover:border-fog/50 hover:text-bright disabled:opacity-60"
                 >
                   Sync live
                 </button>
@@ -721,11 +1008,11 @@ export default function Home() {
               ].map((s, idx) => (
                 <div
                   key={s.label}
-                  className={`rise stagger-${idx + 1} panel-card rounded-xl border border-line bg-panel p-4`}
+                  className={`rise stagger-${idx + 1} panel-card rounded-2xl border border-line bg-panel p-5`}
                 >
-                  <p className="text-[11px] font-semibold tracking-[0.14em] text-fog uppercase">{s.label}</p>
-                  <p className="mt-2 font-mono text-[32px] leading-none font-bold">{s.value}</p>
-                  <p className="mt-1.5 text-xs text-fog">{s.sub}</p>
+                  <p className="text-[11px] font-semibold tracking-[0.06em] text-fog uppercase">{s.label}</p>
+                  <p className="mt-2.5 text-[30px] leading-none font-semibold tracking-[-0.03em] tabular-nums text-bright">{s.value}</p>
+                  <p className="mt-2 text-xs text-fog/90">{s.sub}</p>
                 </div>
               ))}
             </div>
@@ -765,7 +1052,7 @@ export default function Home() {
               }
               className="rise"
             >
-              <div className="mb-3 flex flex-col gap-2.5 sm:flex-row sm:items-center">
+              <div className="mb-3 flex flex-col gap-2.5">
                 <div className="flex flex-wrap gap-1.5">
                   {FILTERS.map((f) => (
                     <button
@@ -779,12 +1066,26 @@ export default function Home() {
                     </button>
                   ))}
                 </div>
-                <input
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search issues"
-                  className="h-9 rounded-lg border border-line2 bg-ink px-3 text-sm outline-none placeholder:text-fog/60 focus:border-mint/60 sm:ml-auto sm:w-44"
-                />
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <input
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Search issues"
+                    className="h-9 flex-1 rounded-lg border border-line2 bg-ink px-3 text-sm outline-none placeholder:text-fog/60 focus:border-line"
+                  />
+                  <select
+                    aria-label="Sort issues"
+                    value={issueSort}
+                    onChange={(e) => setIssueSort(e.target.value as IssueSort)}
+                    className="h-9 rounded-lg border border-line2 bg-ink px-2.5 text-xs text-mist outline-none focus:border-line"
+                  >
+                    {ISSUE_SORTS.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
 
               <div className="space-y-2">
@@ -792,15 +1093,15 @@ export default function Home() {
                   <article
                     key={issue.id}
                     onClick={() => openIssue(issue)}
-                    className="group cursor-pointer rounded-lg border border-line bg-panel2/60 p-3.5 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-line2 hover:bg-panel2 hover:shadow-xs"
+                    className="group cursor-pointer rounded-xl border border-line bg-panel2/50 p-4 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-line2 hover:bg-panel2 hover:shadow-xs"
                   >
-                    <div className="flex items-start gap-3">
+                    <div className="flex items-start gap-3.5">
                       <Ring score={issue.readiness} />
                       <div className="min-w-0 flex-1">
-                        <p className="font-mono text-[11px] text-fog">
-                          #{issue.number} · {repo.slug} · updated {issue.updated}
+                        <p className="text-[11px] font-medium text-fog tabular-nums">
+                          <span className="font-mono">#{issue.number}</span> · Updated {issue.updated}
                         </p>
-                        <h3 className="mt-0.5 text-[15px] leading-snug font-medium group-hover:text-bright">
+                        <h3 className="mt-1 text-[15px] leading-[1.4] font-semibold tracking-[-0.015em] text-bright">
                           {issue.title}
                         </h3>
                         <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -813,15 +1114,26 @@ export default function Home() {
                           <span className="text-xs text-fog">· {issue.difficulty}</span>
                         </div>
                       </div>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openIssue(issue);
-                        }}
-                        className="shrink-0 rounded-lg bg-mint px-3.5 py-2 text-[13px] font-semibold text-on-mint transition hover:brightness-110"
-                      >
-                        Fix this
-                      </button>
+                      <div className="flex shrink-0 flex-col items-stretch gap-1.5">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openIssue(issue);
+                          }}
+                          className="rounded-full bg-mint px-4 py-2 text-[13px] font-semibold text-on-mint transition hover:brightness-110 active:scale-[0.985]"
+                        >
+                          Fix this
+                        </button>
+                        <a
+                          href={issue.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="text-center font-mono text-[11px] text-fog transition hover:text-mint"
+                        >
+                          GitHub ↗
+                        </a>
+                      </div>
                     </div>
                   </article>
                 ))}
@@ -842,14 +1154,16 @@ export default function Home() {
                   <div className="flex items-start gap-3">
                     <Ring score={topIssue.readiness} size={54} />
                     <div>
-                      <p className="text-sm leading-snug font-medium">{topIssue.title}</p>
-                      <p className="mt-1 font-mono text-[11px] text-fog">#{topIssue.number} · {topIssue.difficulty}</p>
+                      <p className="text-[14px] leading-[1.4] font-semibold tracking-[-0.01em] text-bright">{topIssue.title}</p>
+                      <p className="mt-1 text-[11px] font-medium text-fog tabular-nums">
+                        <span className="font-mono">#{topIssue.number}</span> · {topIssue.difficulty}
+                      </p>
                     </div>
                   </div>
-                  <p className="mt-3 text-[13px] leading-relaxed text-fog">{topIssue.problem}</p>
+                  <p className="mt-3.5 line-clamp-4 text-[13px] leading-[1.6] text-fog">{topIssue.problem}</p>
                   <button
                     onClick={() => openIssue(topIssue)}
-                    className="mt-3.5 h-10 w-full rounded-lg bg-mint text-sm font-semibold text-on-mint transition hover:brightness-110"
+                    className="mt-3.5 h-10 w-full rounded-full bg-mint text-sm font-semibold text-on-mint transition hover:brightness-110 active:scale-[0.985]"
                   >
                     Fix this issue
                   </button>
@@ -865,8 +1179,8 @@ export default function Home() {
                   {labelCounts.map(([label, count]) => (
                     <li key={label}>
                       <div className="flex items-baseline justify-between text-xs">
-                        <span className="font-medium text-mist uppercase">{label}</span>
-                        <span className="font-mono text-fog">{count}</span>
+                        <span className="font-medium text-mist">{label}</span>
+                        <span className="font-semibold tabular-nums text-fog">{count}</span>
                       </div>
                       <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-line">
                         <div
@@ -891,7 +1205,7 @@ export default function Home() {
                   <button
                     key={a}
                     onClick={() => setAgent(a)}
-                    className={`flex h-10 w-full items-center justify-between rounded-lg border px-3 text-sm transition ${
+                    className={`flex h-10 w-full items-center justify-between rounded-full border px-4 text-sm transition ${
                       agent === a ? "border-mint/60 bg-mint/10 text-bright" : "border-line2 text-fog hover:text-bright"
                     }`}
                   >
@@ -903,7 +1217,7 @@ export default function Home() {
               <button
                 type="button"
                 onClick={copyMcpConfig}
-                className="mt-3 h-9 w-full rounded-lg border border-line2 text-xs font-medium text-mist transition hover:border-fog/50 hover:bg-panel2 hover:text-bright"
+                className="mt-3 h-9 w-full rounded-full border border-line2 text-xs font-medium text-mist transition hover:border-fog/50 hover:bg-panel2 hover:text-bright"
               >
                 {mcpCopied ? `Copied ${agent} MCP config` : `Copy ${agent} MCP config`}
               </button>
@@ -925,6 +1239,7 @@ export default function Home() {
           </p>
         </footer>
       </main>
+      )}
 
       {/* Issue drawer */}
       {selected && (
@@ -953,7 +1268,7 @@ export default function Home() {
               <button
                 onClick={() => setSelected(null)}
                 aria-label="Close"
-                className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-line2 text-fog hover:text-bright"
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-full border border-line2 text-fog hover:text-bright"
               >
                 ×
               </button>
@@ -965,7 +1280,7 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={() => setDrawerTab("brief")}
-                  className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                  className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                     drawerTab === "brief" ? "bg-panel2 text-bright ring-1 ring-line2" : "text-fog hover:text-bright"
                   }`}
                 >
@@ -974,7 +1289,7 @@ export default function Home() {
                 <button
                   type="button"
                   onClick={() => setDrawerTab("discussion")}
-                  className={`rounded-md px-3 py-1 text-xs font-medium transition ${
+                  className={`rounded-full px-3 py-1 text-xs font-medium transition ${
                     drawerTab === "discussion" ? "bg-panel2 text-bright ring-1 ring-line2" : "text-fog hover:text-bright"
                   }`}
                 >
@@ -1103,7 +1418,7 @@ export default function Home() {
                   <button
                     key={a}
                     onClick={() => setAgent(a)}
-                    className={`h-9 rounded-lg border text-[13px] font-medium transition ${
+                    className={`h-9 rounded-full border text-[13px] font-medium transition ${
                       agent === a ? "border-mint/60 bg-mint/10 text-bright" : "border-line2 text-fog hover:text-bright"
                     }`}
                   >
@@ -1114,7 +1429,7 @@ export default function Home() {
               <div className="flex gap-2">
                 <button
                   onClick={() => copyTask(selected)}
-                  className="h-11 flex-1 rounded-lg bg-mint text-sm font-semibold text-on-mint transition hover:brightness-110"
+                  className="h-11 flex-1 rounded-full bg-mint text-sm font-semibold text-on-mint transition hover:brightness-110 active:scale-[0.985]"
                 >
                   {copied ? "Task copied" : `Copy task for ${agent}`}
                 </button>
@@ -1122,7 +1437,7 @@ export default function Home() {
                   href={selected.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="flex h-11 items-center rounded-lg border border-line2 px-4 text-sm font-medium transition hover:border-fog/50 hover:bg-panel2"
+                  className="flex h-11 items-center rounded-full border border-line2 px-4 text-sm font-medium transition hover:border-fog/50 hover:bg-panel2"
                 >
                   GitHub issue
                 </a>

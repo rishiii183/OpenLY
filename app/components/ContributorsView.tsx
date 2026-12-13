@@ -8,6 +8,7 @@ import type {
   Repo,
   RepoContributor,
 } from "../../lib/types";
+import { ContributorsGlobe } from "./ContributorsGlobe";
 
 export function ContributorsView({
   repo,
@@ -87,8 +88,6 @@ export function ContributorsView({
     return sorted.slice(0, 4);
   }, [repo.issues, profileMatch]);
 
-  const maxContributions = contributors[0]?.contributions ?? 1;
-
   return (
     <div className="rise grid gap-4 xl:grid-cols-12">
       {/* Left: Contributor Match + First PR Guide */}
@@ -112,7 +111,7 @@ export function ContributorsView({
               type="button"
               onClick={runMatch}
               disabled={matching}
-              className="h-10 shrink-0 rounded-lg bg-mint px-4 text-sm font-semibold text-on-mint transition hover:brightness-110 disabled:opacity-60"
+              className="h-10 shrink-0 rounded-full bg-mint px-5 text-sm font-semibold text-on-mint transition hover:brightness-110 active:scale-[0.985] disabled:opacity-60"
             >
               {matching ? "Matching…" : "Match"}
             </button>
@@ -247,65 +246,14 @@ export function ContributorsView({
         </section>
       </div>
 
-      {/* Right: Top Repository Contributors */}
+      {/* Right: Golden Earth Globe of Contributors */}
       <div className="xl:col-span-7">
-        <section className="panel-card rounded-xl border border-line bg-panel p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-4">
-            <div>
-              <h2 className="text-base font-semibold text-bright">Top contributors to {repo.slug}</h2>
-              <p className="text-xs text-fog">
-                Total contributors reported: <span className="font-mono text-mist">{repo.stats.contributorsCount.toLocaleString()}</span>
-              </p>
-            </div>
-            {loadingRepoMeta && <span className="font-mono text-xs text-mint">Syncing from GitHub…</span>}
-          </div>
-
-          {contributors.length > 0 ? (
-            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {contributors.map((c) => (
-                <a
-                  key={c.login}
-                  href={c.htmlUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="group rounded-xl border border-line bg-panel2/50 p-3.5 transition-all duration-200 ease-out hover:-translate-y-0.5 hover:border-line2 hover:bg-panel2 hover:shadow-xs"
-                >
-                  <div className="flex items-center gap-3">
-                    {c.avatarUrl ? (
-                      <img
-                        src={c.avatarUrl}
-                        alt={c.login}
-                        className="h-10 w-10 shrink-0 rounded-full border border-line2"
-                      />
-                    ) : (
-                      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-panel font-mono text-xs font-bold text-bright ring-1 ring-line2">
-                        {c.login[0]?.toUpperCase()}
-                      </span>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-mono text-xs font-semibold text-bright group-hover:text-mint">
-                        @{c.login}
-                      </p>
-                      <p className="text-[11px] text-fog">{c.contributions.toLocaleString()} commits</p>
-                    </div>
-                  </div>
-                  <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-line">
-                    <div
-                      className="h-full rounded-full bg-mint"
-                      style={{ width: `${Math.max(8, Math.round((c.contributions / maxContributions) * 100))}%` }}
-                    />
-                  </div>
-                </a>
-              ))}
-            </div>
-          ) : (
-            <p className="mt-4 rounded-lg border border-dashed border-line2 p-8 text-center text-sm text-fog">
-              {loadingRepoMeta
-                ? "Loading repository contributors from GitHub…"
-                : "Contributor breakdown could not be loaded right now (GitHub rate limit or offline)."}
-            </p>
-          )}
-        </section>
+        <ContributorsGlobe
+          contributors={contributors}
+          repoSlug={repo.slug}
+          totalCount={repo.stats.contributorsCount}
+          loading={loadingRepoMeta}
+        />
       </div>
     </div>
   );

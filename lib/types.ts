@@ -55,6 +55,7 @@ export type Issue = {
 
 export type ActivityPoint = {
   label: string;
+  rangeLabel?: string;
   opened: number;
   closed: number;
 };
@@ -101,6 +102,10 @@ export type RepoContributor = {
   htmlUrl: string;
   contributions: number;
   type: string;
+  location?: string;
+  country?: string;
+  lat?: number;
+  lng?: number;
 };
 
 export type ContributorProfileMatch = {

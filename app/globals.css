@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Inter", ui-sans-system, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --font-sans: var(--font-plus-jakarta), ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, "SF Mono", Menlo, monospace;
   --color-ink: #f6f8fa;
   --color-panel: #ffffff;
   --color-panel2: #f0f4f8;
@@ -65,7 +65,9 @@ body {
   background: var(--color-ink);
   color: var(--color-bright);
   font-family: var(--font-sans);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   transition: background-color 0.25s ease, color 0.25s ease;
 }
 
@@ -130,6 +132,36 @@ html[data-theme="dark"] body {
   animation: fadeIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes slideInRight {
+  from {
+    opacity: 0;
+    transform: translate3d(28px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.slide-in-right {
+  animation: slideInRight 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes slideInLeft {
+  from {
+    opacity: 0;
+    transform: translate3d(-28px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.slide-in-left {
+  animation: slideInLeft 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @keyframes backdropFade {
   from {
     opacity: 0;
@@ -164,6 +196,8 @@ html[data-theme="dark"] body {
   }
   .rise,
   .fade-in,
+  .slide-in-right,
+  .slide-in-left,
   .backdrop-fade,
   .drawer {
     animation: none !important;
